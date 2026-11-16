@@ -214,6 +214,10 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 [data-theme=dark] .sw input:checked+span{background:#0f7a55}
 [data-theme=dark] #login{background:linear-gradient(160deg,#0f4a36,#050d0a)}
 [data-theme=dark] .chip{color:var(--sub)}
+.hdr{display:flex;align-items:center;gap:6px}
+.tseg{display:flex;background:rgba(255,255,255,.14);border-radius:999px;padding:3px}
+.tseg button{font-size:11px;padding:5px 11px;border-radius:999px;color:rgba(255,255,255,.8)}
+.tseg button.on{background:var(--lime);color:var(--gd);font-weight:700}
 .themeseg{display:flex;gap:6px;padding:12px 16px}
 .themeseg button{flex:1;padding:9px 0;border-radius:10px;border:1px solid var(--line);font-size:13px;color:var(--sub)}
 .themeseg button.on{background:var(--g2);border-color:var(--g2);color:#fff}
@@ -231,7 +235,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </div>
 
 <div id="app" class="hidden">
-  <header class="hd"><h1 id="hdTitle">ホーム</h1><button class="icb" id="refreshBtn"></button></header>
+  <header class="hd"><h1 id="hdTitle">ホーム</h1><div class="hdr"><div class="tseg" id="themeSeg"><button data-theme-set="light">ライト</button><button data-theme-set="dark">ダーク</button></div><button class="icb" id="refreshBtn"></button></div></header>
   <main id="view" class="view"></main>
 </div>
 
@@ -290,14 +294,15 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const $ = s => document.querySelector(s);
 
 /* ===== テーマ ===== */
-const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
-let theme = localStorage.getItem('sch_theme') || 'auto';
+let theme = localStorage.getItem('sch_theme') || 'light';
+if (theme === 'auto') theme = 'light';
 function applyTheme() {
-  const dark = theme === 'dark' || (theme === 'auto' && mqDark.matches);
+  const dark = theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.querySelector('meta[name=theme-color]').content = dark ? '#0f2a20' : '#004d36';
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.themeSet === theme));
 }
-mqDark.addEventListener('change', () => theme === 'auto' && applyTheme());
+document.addEventListener('DOMContentLoaded', applyTheme);
 applyTheme();
 
 /* ===== 状態 ===== */
@@ -503,10 +508,7 @@ function vTodo() {
 
 function vMore() {
   return `
-  <div class="sec"><h3>表示モード</h3></div>
-  <div class="card"><div class="themeseg">${[['auto', '端末に合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([k, l]) =>
-    `<button data-theme-set="${k}" class="${theme === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-  <div class="sec"><h3>その他</h3></div>
+  <div class="sec"><h3>メニュー</h3></div>
   <div class="card menu">
     <button data-act="reload">${IC.ref}<span>最新の情報に更新</span></button>
     <button data-act="gcal">${IC.ext}<span>Googleカレンダーを開く</span></button>
