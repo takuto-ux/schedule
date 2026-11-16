@@ -353,7 +353,7 @@ async function loadRange(key, from, to, holTo) {
 function loadMonth(m) { const gs = gridStart(m); return loadRange('m' + ymd(m).slice(0, 7), gs, addD(gs, 41)); }
 async function ensure() {
   const t = today();
-  await Promise.all([loadRange('home', addD(t, -1), addD(t, 14), addD(t, 150)), loadMonth(S.month)]);
+  await Promise.all([loadRange('home', addD(t, -1), addD(t, 90), addD(t, 150)), loadMonth(S.month)]);
 }
 async function reload() {
   S.loaded.clear();
@@ -421,6 +421,15 @@ function vHome() {
     if (es.length) up += `<div class="dsep ${sepCls(d)}">${mdl(d)}${S.holidays[d] ? '　' + esc(S.holidays[d]) : ''}</div>` + es.map(e => evRow(e, d)).join('');
   }
 
+  let later = '';
+  for (let i = 8; i <= 90; i++) {
+    const d = addD(t, i), es = eventsOn(d).filter(e => evS(e) === d || d === addD(t, 8));
+    if (es.length) later += `<div class="dsep ${sepCls(d)}">${mdl(d)}${S.holidays[d] ? '　' + esc(S.holidays[d]) : ''}</div>` + es.map(e => evRow(e, d)).join('');
+  }
+  const ym = t.slice(0, 7);
+  const monthTd = open.filter(x => x.due && x.due.slice(0, 7) === ym).sort(todoSort);
+  const allTd = [...open].sort(todoSort);
+
   return `
   <div class="hero-wrap"><div class="hero">
     <div class="lbl">TODAY</div>
@@ -441,7 +450,13 @@ function vHome() {
   <div class="sec"><h3>今日・期限切れのやること</h3><a data-tab-go="todo">すべて ›</a></div>
   <div class="card">${[...over, ...dueT].map(tdRow).join('') || '<div class="empty">今日のやることはありません 🎉</div>'}</div>
   <div class="sec"><h3>これからの予定（7日間）</h3></div>
-  <div class="card">${up || '<div class="empty">予定はありません</div>'}</div>`;
+  <div class="card">${up || '<div class="empty">予定はありません</div>'}</div>
+  <div class="sec"><h3>今月のやること（${monthTd.length}）</h3><a data-tab-go="todo">すべて ›</a></div>
+  <div class="card">${monthTd.map(tdRow).join('') || '<div class="empty">今月期限のやることはありません</div>'}</div>
+  <div class="sec"><h3>すべてのやること（${allTd.length}）</h3></div>
+  <div class="card">${allTd.map(tdRow).join('') || '<div class="empty">やることはありません</div>'}</div>
+  <div class="sec"><h3>その先の予定（3か月）</h3><a data-go="${addD(t, 8)}">カレンダー ›</a></div>
+  <div class="card">${later || '<div class="empty">予定はありません</div>'}</div>`;
 }
 
 function vCal() {
