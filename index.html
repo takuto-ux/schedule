@@ -483,7 +483,7 @@ function vHome() {
   <div class="card">${later || '<div class="empty">予定はありません</div>'}</div>`;
 }
 
-const cvSeg = () => `<div class="cvseg"><button data-cv="cal" class="${S.cv === 'cal' ? 'on' : ''}">カレンダー</button><button data-cv="wx" class="${S.cv === 'wx' ? 'on' : ''}">天気（御茶ノ水）</button></div>`;
+const cvSeg = () => `<div class="cvseg"><button data-cv="cal" class="${S.cv === 'cal' ? 'on' : ''}">カレンダー</button><button data-cv="wx" class="${S.cv === 'wx' ? 'on' : ''}">天気</button></div>`;
 function vCal() {
   if (S.cv === 'wx') return cvSeg() + vWx();
   const m = S.month, gs = gridStart(m), t = today(), mm = m.getMonth();
@@ -516,8 +516,10 @@ function vCal() {
   <div class="card">${es.map(e => evRow(e, d)).join('') + tds.map(tdRow).join('') || '<div class="empty">予定はありません</div>'}</div>`;
 }
 
-/* ===== 天気（御茶ノ水・Open-Meteo） ===== */
-const WX_URL = 'https://api.open-meteo.com/v1/forecast?latitude=35.6995&longitude=139.765&timezone=Asia%2FTokyo&forecast_days=7'
+/* ===== 天気（日・月は小山、火〜土は御茶ノ水／Open-Meteo） ===== */
+const WX_LOC = { och: { n: '御茶ノ水', lat: 35.6995, lon: 139.765 }, oya: { n: '小山', lat: 36.3127, lon: 139.8063 } };
+const wxLoc = d => (dow(d) === 0 || dow(d) === 1) ? 'oya' : 'och';
+const WX_URL = k => `https://api.open-meteo.com/v1/forecast?latitude=${WX_LOC[k].lat}&longitude=${WX_LOC[k].lon}&timezone=Asia%2FTokyo&forecast_days=7`
   + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m'
   + '&hourly=temperature_2m,precipitation_probability,weather_code'
   + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max';
@@ -531,9 +533,9 @@ async function loadWx(force) {
   if (S.wxBusy || (!force && S.wx && Date.now() - S.wx.at < 30 * 60e3)) return;
   S.wxBusy = true;
   try {
-    const r = await fetch(WX_URL);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    S.wx = { at: Date.now(), d: await r.json() }; S.wxErr = '';
+    const get = async k => { const r = await fetch(WX_URL(k)); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+    const [och, oya] = await Promise.all([get('och'), get('oya')]);
+    S.wx = { at: Date.now(), d: { och, oya } }; S.wxErr = '';
   } catch (e) { S.wxErr = '天気を取得できませんでした（' + e.message + '）'; }
   S.wxBusy = false;
   if (S.tab === 'cal' && S.cv === 'wx') render();
@@ -544,32 +546,39 @@ function vWx() {
     return `<div class="card" style="margin-top:14px"><div class="empty">${S.wxErr ? esc(S.wxErr) : '天気を読み込み中…'}</div></div>`;
   }
   if (!S.wxErr && Date.now() - S.wx.at > 30 * 60e3) loadWx(true);
-  const { current: c = {}, hourly: h = {}, daily: dl = {} } = S.wx.d;
+  const t0 = today(), L0 = wxLoc(t0), W0 = S.wx.d[L0];
+  const { current: c = {}, daily: dl = {} } = W0;
   const [ic, tx] = WMO(c.weather_code);
-  const nowH = `${today()}T${pad(new Date().getHours())}:00`;
-  const i0 = Math.max(0, (h.time || []).indexOf(nowH));
+  const nowH = `${t0}T${pad(new Date().getHours())}:00`;
+  const ht = (W0.hourly || {}).time || [];
+  const i0 = Math.max(0, ht.indexOf(nowH));
   let hr = '';
-  for (let i = i0; i < Math.min(i0 + 24, (h.time || []).length); i++) {
-    const hh = +h.time[i].slice(11, 13);
-    hr += `<div><div>${i === i0 ? '今' : hh + '時'}</div><div class="ic">${WMO(h.weather_code[i])[0]}</div>
+  for (let i = i0; i < Math.min(i0 + 24, ht.length); i++) {
+    const hh = +ht[i].slice(11, 13), L = wxLoc(ht[i].slice(0, 10)), h = S.wx.d[L].hourly;
+    const lc = i > i0 && L !== wxLoc(ht[i - 1].slice(0, 10)) ? `<b style="font-size:10px;color:var(--g2)">${WX_LOC[L].n}</b>` : '';
+    hr += `<div>${lc}<div>${i === i0 ? '今' : hh + '時'}</div><div class="ic">${WMO(h.weather_code[i])[0]}</div>
       <div class="t">${num(h.temperature_2m[i])}°</div><div class="pp">${pct(h.precipitation_probability[i])}</div></div>`;
   }
   const days = (dl.time || []).map((d, i) => {
-    const [di, dt] = WMO(dl.weather_code[i]);
+    const L = wxLoc(d), D = S.wx.d[L].daily, j = D.time.indexOf(d);
+    if (j < 0) return '';
+    const [di, dt] = WMO(D.weather_code[j]);
+    const v = k => D[k][j];
     return `<div class="wxd"><div class="dt ${sepCls(d)}">${i === 0 ? '今日' : i === 1 ? '明日' : md(d)}</div><div class="ic">${di}</div>
-      <div class="tx">${dt}</div><div><span class="hi">${num(dl.temperature_2m_max[i])}°</span> / <span class="lo">${num(dl.temperature_2m_min[i])}°</span></div>
-      <div class="pp">☂${pct(dl.precipitation_probability_max[i])}</div></div>`;
+      <div class="tx">${dt}<br><small>${WX_LOC[L].n}</small></div><div><span class="hi">${num(v('temperature_2m_max'))}°</span> / <span class="lo">${num(v('temperature_2m_min'))}°</span></div>
+      <div class="pp">☂${pct(v('precipitation_probability_max'))}</div></div>`;
   }).join('');
   const at = new Date(S.wx.at);
   return `
-  <div class="card" style="margin-top:14px"><div class="wxnow"><div class="ic">${ic}</div><div>
+  <div class="selhd" style="margin-top:14px"><div><b>📍 ${WX_LOC[L0].n}${L0 === 'oya' ? '（栃木県小山市）' : '（千代田区）'}</b></div></div>
+  <div class="card"><div class="wxnow"><div class="ic">${ic}</div><div>
     <div class="tp">${num(c.temperature_2m)}°<small style="font-size:15px;font-weight:600;margin-left:8px">${tx}</small></div>
     <div class="ds">体感 ${num(c.apparent_temperature)}° ・ 湿度 ${num(c.relative_humidity_2m)}% ・ 風 ${c.wind_speed_10m == null ? '-' : (c.wind_speed_10m / 3.6).toFixed(1)}m/s</div>
     <div class="ds">今日 <span style="color:#d63b3b">${num((dl.temperature_2m_max || [])[0])}°</span> / <span style="color:#2f7fd0">${num((dl.temperature_2m_min || [])[0])}°</span> ・ 降水確率 ${pct((dl.precipitation_probability_max || [])[0])}</div>
   </div></div><div class="wxhr">${hr}</div></div>
   <div class="selhd"><div><b>7日間の予報</b></div></div>
   <div class="card">${days || '<div class="empty">予報がありません</div>'}</div>
-  <div class="wxsrc">御茶ノ水駅付近（千代田区）・データ: Open-Meteo（気象庁モデル等）・${pad(at.getHours())}:${pad(at.getMinutes())} 取得${S.wxErr ? '<br>' + esc(S.wxErr) : ''}</div>`;
+  <div class="wxsrc">日・月は小山駅付近、火〜土は御茶ノ水駅付近 ・ データ: Open-Meteo（気象庁モデル等）・${pad(at.getHours())}:${pad(at.getMinutes())} 取得${S.wxErr ? '<br>' + esc(S.wxErr) : ''}</div>`;
 }
 
 function vTodo() {
