@@ -177,6 +177,17 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .smart textarea{width:100%;border:none;resize:none;min-height:70px;outline:none;font-size:16px}
 .smart .row{display:flex;gap:8px;align-items:center;justify-content:flex-end}
 .smart .hint{flex:1;font-size:11px;color:var(--sub)}
+.dy{padding:12px 16px;font-size:14px;line-height:1.6}
+.dy+.dy{border-top:1px solid var(--line)}
+.dy .lb{font-size:11px;font-weight:700;color:var(--sub);margin-bottom:2px;display:flex;align-items:center;gap:6px}
+.dy .sm{font-weight:600}
+.dy ul{margin:2px 0 6px;padding-left:18px}
+.dy .mine{white-space:pre-wrap}
+.dy .wr{display:flex;justify-content:flex-end;margin-top:6px}
+.dy .wr .btn{padding:7px 14px;font-size:13px}
+.dy input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--soft2);color:var(--tx);font-size:16px;margin:6px 0}
+.dy .err{color:var(--red);font-size:12px}
+.cell .dmk{font-size:9px;margin-left:1px;vertical-align:top}
 .mic{width:46px;height:46px;border-radius:50%;background:var(--soft);color:var(--g);display:grid;place-items:center}
 .mic.on{background:var(--red);color:#fff;animation:pulse 1.2s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 10px rgba(214,59,59,.15)}}
@@ -336,6 +347,7 @@ const S = {
   events: new Map(), holidays: {}, todos: [], loaded: new Set(),
   tf: 'open', tc: '', parsed: [],
   cv: 'cal', wx: null, wxErr: '',
+  diary: {}, dLoaded: new Set(), dErr: '', dAuth: false, dFile: null,
 };
 
 /* ===== API ===== */
@@ -351,6 +363,66 @@ async function api(action, payload = {}) {
     if (!j.ok) { if (j.error === 'auth') { logout(); throw new Error('パスワードが違います'); } throw new Error(j.error); }
     return j.data;
   } finally { if (--busy === 0) $('#bar').classList.remove('on'); }
+}
+
+/* ===== ふりかえり日記（ホームの Apps Script に保存。Claude の分はドライブのファイルを Apps Script が読む） ===== */
+const HOME_URL = 'https://script.google.com/macros/s/AKfycbyneO0PTbsJxVkxkdGW8Rm7K_ppM93TPqB5yoaD7_VilyhSKEBJ0QmsvtY3ZFvdqSdD/exec';
+let hpw = localStorage.getItem('sch_home_pw') || '';
+async function homeApi(action, data = {}) {
+  const r = await fetch(HOME_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action, pass: hpw || pw, ...data }) });
+  const j = await r.json();
+  if (!j.ok) {
+    if (j.error === 'auth') { S.dAuth = true; throw new Error('ホームのパスワードが違います'); }
+    if (j.error === 'unknown action') throw new Error('ホームのApps Scriptの更新待ちです');
+    throw new Error(j.error);
+  }
+  S.dAuth = false;
+  return j.data;
+}
+async function loadDiary(key, from, to) {
+  if (S.dLoaded.has(key) || S.dAuth) return;
+  try {
+    const r = await homeApi('diary', { from, to });
+    for (const d of Object.keys(S.diary)) if (d >= from && d <= to) delete S.diary[d];
+    Object.assign(S.diary, r.days || {});
+    S.dFile = r.claudeFile; S.dErr = r.claudeError || '';
+    S.dLoaded.add(key);
+  } catch (e) { S.dErr = e.message; }
+}
+const dList = v => (Array.isArray(v) ? v : String(v || '').split('\n')).map(x => String(x).trim()).filter(Boolean);
+const dHas = d => { const x = S.diary[d]; return !!(x && (x.claude || x.mine)); };
+function dCard(d) {
+  if (S.dAuth) return `<div class="dy"><div class="lb">ホームのパスワード</div>
+    <div>日記はホームアプリに保存します。ホームのパスワードを入れてください。</div>
+    <input type="password" id="hpwIn" placeholder="パスワード" autocomplete="current-password">
+    <div class="wr"><button class="btn pri" data-act="hpw">保存</button></div></div>`;
+  const x = S.diary[d] || {}, c = x.claude, m = x.mine;
+  const ul = (lb, v) => { const a = dList(v); return a.length ? `<div class="lb">${lb}</div><ul>${a.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''; };
+  let h = '';
+  if (c) h += `<div class="dy"><div class="lb">${IC.sparkle}Claudeのまとめ</div>${c.summary ? `<div class="sm">${esc(c.summary)}</div>` : ''}
+    ${ul('やったこと', c.did)}${ul('Claudeと一緒にやったこと', c.withClaude)}${ul('次にやること', c.next)}</div>`;
+  h += `<div class="dy"><div class="lb">${IC.pen}自分のメモ</div>
+    ${m ? `<div class="mine">${esc(m.text)}</div>` : `<div class="empty" style="padding:4px 0;text-align:left">${c ? 'ひとこと足せます' : d === today() ? 'まだありません。Claudeのまとめは毎晩入ります' : 'まだありません'}</div>`}
+    <div class="wr"><button class="btn" data-diary="${d}">${m ? '書き直す' : '書く'}</button></div>
+    ${S.dErr ? `<div class="err">${esc(S.dErr)}</div>` : ''}</div>`;
+  if (!S.dLoaded.size && !S.dErr) h = `<div class="empty">読み込み中…</div>`;
+  return h;
+}
+function openDiary(d) {
+  const m = (S.diary[d] || {}).mine;
+  S.form = { kind: 'diary', d };
+  openSheet(`${mdl(d)}のふりかえり`, `
+    <div class="smart"><textarea id="dText" placeholder="例）256chのはんだづけ。まだ15個なので明日も続ける">${esc(m ? m.text : '')}</textarea>
+      <div class="row"><span class="hint">空にして保存すると消えます</span>
+        <button class="mic" id="dMicBtn">${IC.mic}</button><button class="btn pri" data-act="saveDiary">保存</button></div></div>`);
+  setTimeout(() => $('#dText')?.focus(), 250);
+}
+function diaryList() {
+  const t = today(), ds = Object.keys(S.diary).filter(d => d <= t && dHas(d)).sort().reverse();
+  openSheet('ふりかえり日記', ds.length
+    ? ds.map(d => `<div class="dsep ${sepCls(d)}">${mdl(d)}</div><div>${dCard(d)}</div>`).join('')
+    : `<div class="empty">${S.dAuth ? dCard(t) : 'まだ日記はありません'}</div>`);
 }
 
 /* ===== データ読込 ===== */
@@ -374,13 +446,18 @@ async function loadRange(key, from, to, holTo) {
   S.todos = r.todos;
   S.loaded.add(key);
 }
-function loadMonth(m) { const gs = gridStart(m); return loadRange('m' + ymd(m).slice(0, 7), gs, addD(gs, 41)); }
+function loadMonth(m) {
+  const gs = gridStart(m), k = 'm' + ymd(m).slice(0, 7);
+  loadDiary(k, gs, addD(gs, 41)).then(render);
+  return loadRange(k, gs, addD(gs, 41));
+}
 async function ensure() {
   const t = today();
+  loadDiary('d30', addD(t, -30), t).then(render);
   await Promise.all([loadRange('home', addD(t, -1), addD(t, 90), addD(t, 150)), loadMonth(S.month)]);
 }
 async function reload() {
-  S.loaded.clear();
+  S.loaded.clear(); S.dLoaded.clear();
   try { await ensure(); } catch (e) { toast(e.message); }
   render();
 }
@@ -473,6 +550,9 @@ function vHome() {
   <div class="card">${evs.length ? evs.map(e => evRow(e, t)).join('') : '<div class="empty">今日の予定はありません</div>'}</div>
   <div class="sec"><h3>今日・期限切れのやること</h3><a data-tab-go="todo">すべて ›</a></div>
   <div class="card">${[...over, ...dueT].map(tdRow).join('') || '<div class="empty">今日のやることはありません 🎉</div>'}</div>
+  <div class="sec"><h3>今日のふりかえり</h3><a data-act="diaryList">日記 ›</a></div>
+  <div class="card">${dCard(t)}</div>
+  ${dHas(addD(t, -1)) ? `<div class="sec"><h3>きのうのふりかえり</h3></div><div class="card">${dCard(addD(t, -1))}</div>` : ''}
   <div class="sec"><h3>これからの予定（7日間）</h3></div>
   <div class="card">${up || '<div class="empty">予定はありません</div>'}</div>
   <div class="sec"><h3>今月のやること（${monthTd.length}）</h3><a data-tab-go="todo">すべて ›</a></div>
@@ -501,7 +581,7 @@ function vCal() {
       ...eventsOn(d).map(e => `<span class="ce ${e.allDay ? 'all' : ''}">${esc(e.title)}</span>`),
       ...todosDue(d).map(x => `<span class="ce tdo">☐${esc(x.title)}</span>`),
     ];
-    g += `<div class="${cls.join(' ')}" data-date="${d}"><span class="nm">${dd.getDate()}</span>
+    g += `<div class="${cls.join(' ')}" data-date="${d}"><span class="nm">${dd.getDate()}</span>${dHas(d) ? '<span class="dmk">📓</span>' : ''}
       ${hol ? `<span class="hl">${esc(hol)}</span>` : ''}${items.slice(0, hol ? 2 : 3).join('')}
       ${items.length > (hol ? 2 : 3) ? `<span class="more">+${items.length - (hol ? 2 : 3)}</span>` : ''}</div>`;
   }
@@ -513,7 +593,8 @@ function vCal() {
   <div class="grid" id="grid">${g}</div>
   <div class="selhd"><div><b>${mdl(d)}</b>${S.holidays[d] ? `<span class="hn">${esc(S.holidays[d])}</span>` : ''}</div>
     <button class="addday" data-add="event" data-date="${d}">${IC.plus}追加</button></div>
-  <div class="card">${es.map(e => evRow(e, d)).join('') + tds.map(tdRow).join('') || '<div class="empty">予定はありません</div>'}</div>`;
+  <div class="card">${es.map(e => evRow(e, d)).join('') + tds.map(tdRow).join('') || '<div class="empty">予定はありません</div>'}</div>
+  ${d <= t ? `<div class="sec"><h3>ふりかえり</h3><a data-act="diaryList">日記 ›</a></div><div class="card">${dCard(d)}</div>` : ''}`;
 }
 
 /* ===== 天気（日・月は小山、火〜土は御茶ノ水／Open-Meteo） ===== */
@@ -616,11 +697,12 @@ function vMore() {
   return `
   <div class="sec"><h3>メニュー</h3></div>
   <div class="card menu">
+    <button data-act="diaryList">${IC.pen}<span>ふりかえり日記（30日分）</span></button>
     <button data-act="reload">${IC.ref}<span>最新の情報に更新</span></button>
     <button data-act="gcal">${IC.ext}<span>Googleカレンダーを開く</span></button>
     <button data-act="logout">${IC.out}<span>ログアウト</span></button>
   </div>
-  <p class="note">予定は Googleカレンダー、やることはスプレッドシートに保存されます。</p>`;
+  <p class="note">予定は Googleカレンダー、やることはスプレッドシート、ふりかえり日記はホームアプリに保存されます。</p>`;
 }
 
 /* ===== シート（追加・編集） ===== */
@@ -737,17 +819,17 @@ async function saveParsed(i) {
 
 let rec = null;
 function stopMic() { if (rec) { rec.onend = null; rec.stop(); rec = null; } }
-function toggleMic() {
+function toggleMic(taSel = '#qText', btnSel = '#micBtn', parse = true) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return toast('このブラウザは音声入力に対応していません');
   if (rec) { rec.stop(); return; }
-  const ta = $('#qText'), base = ta.value.trim();
+  const ta = $(taSel), base = ta.value.trim();
   rec = new SR(); rec.lang = 'ja-JP'; rec.interimResults = true; rec.continuous = false;
   rec.onresult = ev => { let s = ''; for (let i = 0; i < ev.results.length; i++) s += ev.results[i][0].transcript; ta.value = (base ? base + '\n' : '') + s; };
   rec.onerror = ev => { if (ev.error !== 'no-speech' && ev.error !== 'aborted') toast('音声認識エラー: ' + ev.error); };
-  rec.onend = () => { rec = null; $('#micBtn')?.classList.remove('on'); if (ta.value.trim() && ta.value.trim() !== base) doParse(); };
+  rec.onend = () => { rec = null; $(btnSel)?.classList.remove('on'); if (parse && ta.value.trim() && ta.value.trim() !== base) doParse(); };
   rec.start();
-  $('#micBtn').classList.add('on');
+  $(btnSel).classList.add('on');
 }
 
 /* ===== イベント処理 ===== */
@@ -795,6 +877,8 @@ document.addEventListener('click', async ev => {
     return;
   }
   if (el.id === 'micBtn') return toggleMic();
+  if (el.id === 'dMicBtn') return toggleMic('#dText', '#dMicBtn', false);
+  if (ds.diary) return openDiary(ds.diary);
   if (el.id === 'parseBtn') { stopMic(); return doParse(); }
   if (ds.pedit !== undefined) {
     const x = S.parsed[+ds.pedit];
@@ -815,6 +899,14 @@ document.addEventListener('click', async ev => {
     case 'saveTodo': { const p = readTodoForm(); if (!p.title) return toast('やることを入力してください'); return run(async () => { await saveTodo(p); await afterChange('保存しました'); }); }
     case 'delTodo': if (!confirm('このやることを削除しますか？')) return;
       return run(async () => { S.todos = await api('deleteTodo', { id: S.form.v.id }); await afterChange('削除しました'); });
+    case 'diaryList': return diaryList();
+    case 'saveDiary': { stopMic(); const d = S.form.d, text = $('#dText').value.trim();
+      return run(async () => { const r = await homeApi('diaryPut', { date: d, text });
+        const x = S.diary[d] = S.diary[d] || {}; if (r.del) delete x.mine; else x.mine = r;
+        closeSheet(); render(); }, text ? '保存しました' : '消しました'); }
+    case 'hpw': { const v = $('#hpwIn').value; if (!v) return;
+      hpw = v; S.dAuth = false; S.dErr = '';
+      return run(async () => { await homeApi('ping'); localStorage.setItem('sch_home_pw', hpw); S.dLoaded.clear(); await ensure(); render(); }, 'つながりました').then(() => render()); }
     case 'reload': toast('更新中…'); return reload();
     case 'gcal': return window.open('https://calendar.google.com/', '_blank');
     case 'logout': if (confirm('ログアウトしますか？')) logout(); return;
