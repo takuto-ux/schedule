@@ -347,7 +347,7 @@ const S = {
   events: new Map(), holidays: {}, todos: [], loaded: new Set(),
   tf: 'open', tc: '', parsed: [],
   cv: 'cal', wx: null, wxErr: '',
-  diary: {}, dLoaded: new Set(), dErr: '', dAuth: false, dFile: null,
+  diary: {}, dLoaded: new Set(), dErr: '', dAuth: false,
 };
 
 /* ===== API ===== */
@@ -386,7 +386,7 @@ async function loadDiary(key, from, to) {
     const r = await homeApi('diary', { from, to });
     for (const d of Object.keys(S.diary)) if (d >= from && d <= to) delete S.diary[d];
     Object.assign(S.diary, r.days || {});
-    S.dFile = r.claudeFile; S.dErr = r.claudeError || '';
+    S.dErr = r.claudeError || '';
     S.dLoaded.add(key);
   } catch (e) { S.dErr = e.message; }
 }
