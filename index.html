@@ -187,6 +187,13 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .dy .wr .btn{padding:7px 14px;font-size:13px}
 .dy input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--soft2);color:var(--tx);font-size:16px;margin:6px 0}
 .dy .err{color:var(--red);font-size:12px}
+.dph{display:block;margin:6px 0 2px;padding:0;border:none;background:none;cursor:pointer}
+.dph img{display:block;max-width:160px;max-height:160px;border-radius:10px;object-fit:cover}
+.dpbox{margin:12px 16px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.dpbox img{width:96px;height:96px;object-fit:cover;border-radius:10px}
+.dpbox .btn{padding:7px 14px;font-size:13px}
+.dpbox input[type=file]{display:none}
+.dpfull{display:block;width:calc(100% - 32px);margin:4px 16px 16px;border-radius:12px}
 .cell .dmk{font-size:9px;margin-left:1px;vertical-align:top}
 .mic{width:46px;height:46px;border-radius:50%;background:var(--soft);color:var(--g);display:grid;place-items:center}
 .mic.on{background:var(--red);color:#fff;animation:pulse 1.2s infinite}
@@ -365,6 +372,7 @@ async function api(action, payload = {}) {
   } finally { if (--busy === 0) $('#bar').classList.remove('on'); }
 }
 
+const SCH_VER = '20261216h';
 /* ===== ふりかえり日記（ホームの Apps Script に保存。Claude の分はドライブのファイルを Apps Script が読む） ===== */
 const HOME_URL = 'https://script.google.com/macros/s/AKfycbyneO0PTbsJxVkxkdGW8Rm7K_ppM93TPqB5yoaD7_VilyhSKEBJ0QmsvtY3ZFvdqSdD/exec';
 let hpw = localStorage.getItem('sch_home_pw') || '';
@@ -403,8 +411,9 @@ function dCard(d) {
   if (c) h += `<div class="dy"><div class="lb">${IC.sparkle}Claudeのまとめ</div>${c.summary ? `<div class="sm">${esc(c.summary)}</div>` : ''}
     ${ul('やったこと', c.did)}${ul('Claudeと一緒にやったこと', c.withClaude)}${ul('次にやること', c.next)}</div>`;
   h += `<div class="dy"><div class="lb">${IC.pen}自分のメモ</div>
-    ${m ? `<div class="mine">${esc(m.text)}</div>` : `<div class="empty" style="padding:4px 0;text-align:left">${c ? 'ひとこと足せます' : d === today() ? 'まだありません。Claudeのまとめは毎晩入ります' : 'まだありません'}</div>`}
-    <div class="wr"><button class="btn" data-diary="${d}">${m ? '書き直す' : '書く'}</button></div>
+    ${m && m.th ? `<button class="dph" data-dphoto="${d}" aria-label="写真を大きく見る"><img src="${esc(m.th)}" alt="${mdl(d)}の写真"></button>` : ''}
+    ${m && m.text ? `<div class="mine">${esc(m.text)}</div>` : m && m.th ? '' : `<div class="empty" style="padding:4px 0;text-align:left">${c ? 'ひとこと足せます' : d === today() ? 'まだありません。Claudeのまとめは毎晩入ります' : 'まだありません'}</div>`}
+    <div class="wr"><button class="btn" data-diary="${d}">${m && m.text ? '書き直す' : m ? '書く・写真' : '書く'}</button></div>
     ${S.dErr ? `<div class="err">${esc(S.dErr)}</div>` : ''}</div>`;
   if (!S.dLoaded.size && !S.dErr) h = `<div class="empty">読み込み中…</div>`;
   return h;
@@ -415,8 +424,45 @@ function openDiary(d) {
   openSheet(`${mdl(d)}のふりかえり`, `
     <div class="smart"><textarea id="dText" placeholder="例）256chのはんだづけ。まだ15個なので明日も続ける">${esc(m ? m.text : '')}</textarea>
       <div class="row"><span class="hint">空にして保存すると消えます</span>
-        <button class="mic" id="dMicBtn">${IC.mic}</button><button class="btn pri" data-act="saveDiary">保存</button></div></div>`);
+        <button class="mic" id="dMicBtn">${IC.mic}</button><button class="btn pri" data-act="saveDiary">保存</button></div></div>
+    <div id="dPhoto">${dPhotoBox(d)}</div>`);
   setTimeout(() => $('#dText')?.focus(), 250);
+}
+/* 写真日記: 写真は1日1枚。長い辺1280pxのJPEG（本体）と240pxのサムネイルを作ってホームの Apps Script に送る */
+function dPhotoBox(d) {
+  const m = (S.diary[d] || {}).mine;
+  const has = !!(m && m.th);
+  return `<div class="dpbox">${has ? `<img src="${esc(m.th)}" alt="">` : ''}
+    <label class="btn">${has ? '写真を替える' : '写真を付ける（1枚）'}<input type="file" id="dPhotoIn" accept="image/*"></label>
+    ${has ? '<button class="btn" data-act="delDPhoto">写真を外す</button>' : ''}</div>
+    <div class="note" style="margin:6px 16px 0">写真は保存ボタンを待たずにすぐ保存されます</div>`;
+}
+function shrinkJpeg(img, max, q) {
+  const k = Math.min(1, max / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round((img.naturalWidth || img.width) * k)); c.height = Math.max(1, Math.round((img.naturalHeight || img.height) * k));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q);
+}
+function loadImg(file) {
+  return new Promise((ok, ng) => { const u = URL.createObjectURL(file), i = new Image();
+    i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); ng(new Error('この写真は読み込めませんでした（JPEGやPNGで試してください）')); }; i.src = u; });
+}
+async function putDPhoto(d, file) {
+  if (!file || !/^image\//.test(file.type || 'image/')) throw new Error('写真を選んでください');
+  const img = await loadImg(file);
+  let data = shrinkJpeg(img, 1280, .82); if (data.length > 2.5e6) data = shrinkJpeg(img, 1024, .7);
+  let th = shrinkJpeg(img, 240, .7); if (th.length > 55000) th = shrinkJpeg(img, 160, .6);
+  const r = await homeApi('diaryPhoto', { date: d, data, th });
+  const x = S.diary[d] = S.diary[d] || {}; x.mine = r;
+}
+async function showDPhoto(d) {
+  const m = (S.diary[d] || {}).mine;
+  openSheet(`${mdl(d)}の写真`, `${m && m.th ? `<img class="dpfull" id="dpFull" src="${esc(m.th)}" alt="">` : ''}<div class="note" id="dpNote" style="margin:0 16px 16px">読み込み中…</div>`);
+  try { const r = await homeApi('diaryPhotoGet', { date: d });
+    if (r && r.data && /^data:image\/jpeg;base64,/.test(r.data)) { const i = $('#dpFull'); if (i) i.src = r.data; const n = $('#dpNote'); if (n) n.remove(); }
+    else { const n = $('#dpNote'); if (n) n.textContent = '大きい写真が見つかりませんでした'; } }
+  catch (e) { const n = $('#dpNote'); if (n) n.textContent = e.message; }
 }
 function diaryList() {
   const t = today(), ds = Object.keys(S.diary).filter(d => d <= t && dHas(d)).sort().reverse();
@@ -702,7 +748,8 @@ function vMore() {
     <button data-act="gcal">${IC.ext}<span>Googleカレンダーを開く</span></button>
     <button data-act="logout">${IC.out}<span>ログアウト</span></button>
   </div>
-  <p class="note">予定は Googleカレンダー、やることはスプレッドシート、ふりかえり日記はホームアプリに保存されます。</p>`;
+  <p class="note">予定は Googleカレンダー、やることはスプレッドシート、ふりかえり日記はホームアプリに保存されます。</p>
+  <p class="note">版 ${SCH_VER}</p>`;
 }
 
 /* ===== シート（追加・編集） ===== */
@@ -879,6 +926,7 @@ document.addEventListener('click', async ev => {
   if (el.id === 'micBtn') return toggleMic();
   if (el.id === 'dMicBtn') return toggleMic('#dText', '#dMicBtn', false);
   if (ds.diary) return openDiary(ds.diary);
+  if (ds.dphoto) return showDPhoto(ds.dphoto);
   if (el.id === 'parseBtn') { stopMic(); return doParse(); }
   if (ds.pedit !== undefined) {
     const x = S.parsed[+ds.pedit];
@@ -903,7 +951,11 @@ document.addEventListener('click', async ev => {
     case 'saveDiary': { stopMic(); const d = S.form.d, text = $('#dText').value.trim();
       return run(async () => { const r = await homeApi('diaryPut', { date: d, text });
         const x = S.diary[d] = S.diary[d] || {}; if (r.del) delete x.mine; else x.mine = r;
-        closeSheet(); render(); }, text ? '保存しました' : '消しました'); }
+        closeSheet(); render(); }, text || (S.diary[d] && S.diary[d].mine && S.diary[d].mine.th) ? '保存しました' : '消しました'); }
+    case 'delDPhoto': { const d = S.form.d; if (!confirm('この日の写真を外しますか？')) return;
+      return run(async () => { const r = await homeApi('diaryPhoto', { date: d, del: 1 });
+        const x = S.diary[d] = S.diary[d] || {}; if (r.del) delete x.mine; else x.mine = r;
+        const b = $('#dPhoto'); if (b) b.innerHTML = dPhotoBox(d); render(); }, '写真を外しました'); }
     case 'hpw': { const v = $('#hpwIn').value; if (!v) return;
       hpw = v; S.dAuth = false; S.dErr = '';
       return run(async () => { await homeApi('ping'); localStorage.setItem('sch_home_pw', hpw); S.dLoaded.clear(); await ensure(); render(); }, 'つながりました').then(() => render()); }
@@ -923,6 +975,12 @@ async function changeMonth(n, keepSel) {
 
 // カレンダーの横スワイプで月移動
 let tx = null, ty = null;
+document.addEventListener('change', ev => {
+  if (ev.target.id !== 'dPhotoIn') return;
+  const f = ev.target.files && ev.target.files[0], d = S.form && S.form.d; if (!f || !d) return;
+  const b = $('#dPhoto'); if (b) b.innerHTML = '<div class="note" style="margin:12px 16px 0">写真を保存中…</div>';
+  run(async () => { await putDPhoto(d, f); render(); }, '写真を保存しました').then(() => { const b2 = $('#dPhoto'); if (b2) b2.innerHTML = dPhotoBox(d); });
+});
 document.addEventListener('touchstart', e => { if (e.target.closest('#grid')) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; } }, { passive: true });
 document.addEventListener('touchend', e => {
   if (tx === null) return;
